@@ -50,11 +50,27 @@ export default async (req) => {
 };
 
 async function senderName(psid) {
+  const tok = encodeURIComponent(process.env.PAGE_TOKEN || "");
+  // 1) Profile lookup (works for app admins/testers, or with Business Asset User Profile Access)
   try {
-    const r = await fetch(`${GRAPH}/${psid}?fields=first_name,last_name,name&access_token=${encodeURIComponent(process.env.PAGE_TOKEN || "")}`);
+    const r = await fetch(`${GRAPH}/${psid}?fields=first_name,last_name,name&access_token=${tok}`);
     const p = await r.json();
-    return p.name || [p.first_name, p.last_name].filter(Boolean).join(" ") || "";
-  } catch { return ""; }
+    const n = p.name || [p.first_name, p.last_name].filter(Boolean).join(" ");
+    if (n) return n;
+    console.log("profile lookup failed:", p.error && p.error.message);
+  } catch (e) { console.log("profile lookup error:", e.message); }
+  // 2) Fallback: the Page's own conversation with this person lists their name
+  try {
+    const r = await fetch(`${GRAPH}/me/conversations?platform=messenger&user_id=${psid}&fields=participants&access_token=${tok}`);
+    const c = await r.json();
+    for (const conv of c.data || []) {
+      for (const who of (conv.participants && conv.participants.data) || []) {
+        if (String(who.id) === String(psid) && who.name) return who.name;
+      }
+    }
+    console.log("conversation lookup found no name:", c.error && c.error.message);
+  } catch (e) { console.log("conversation lookup error:", e.message); }
+  return "";
 }
 
 async function forward(psid, msg) {
